@@ -4,11 +4,13 @@ import javax.imageio.ImageIO;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.image.BufferedImage;
+import java.io.InputStream;
+import java.net.ProxySelector;
 import java.net.URI;
-import java.net.URL;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import org.json.JSONObject;
 
 public class PokeDexFrame extends JFrame {
@@ -81,9 +83,16 @@ public class PokeDexFrame extends JFrame {
             protected ResultadoPokemon doInBackground() throws Exception {
                 String urlApi = "https://pokeapi.co/api/v2/pokemon/" + query;
 
-                HttpClient client = HttpClient.newHttpClient();
+                HttpClient client = HttpClient.newBuilder()
+                        .version(HttpClient.Version.HTTP_1_1)
+                        .proxy(ProxySelector.getDefault())
+                        .connectTimeout(Duration.ofSeconds(10))
+                        .followRedirects(HttpClient.Redirect.NORMAL)
+                        .build();
+
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(urlApi))
+                        .header("User-Agent", "Java-Pokedex-App")
                         .GET()
                         .build();
 
@@ -102,7 +111,14 @@ public class PokeDexFrame extends JFrame {
                 // Descargar y escalar la imagen a 180x180 px
                 ImageIcon iconoEscalado = null;
                 if (!spriteUrl.isEmpty()) {
-                    BufferedImage imgOriginal = ImageIO.read(new URL(spriteUrl));
+                    HttpRequest imgRequest = HttpRequest.newBuilder()
+                            .uri(URI.create(spriteUrl))
+                            .header("User-Agent", "Java-Pokedex-App")
+                            .GET()
+                            .build();
+
+                    HttpResponse<InputStream> imgResponse = client.send(imgRequest, HttpResponse.BodyHandlers.ofInputStream());
+                    BufferedImage imgOriginal = ImageIO.read(imgResponse.body());
                     if (imgOriginal != null) {
                         Image imgEscalada = imgOriginal.getScaledInstance(180, 180, Image.SCALE_SMOOTH);
                         iconoEscalado = new ImageIcon(imgEscalada);
@@ -125,9 +141,24 @@ public class PokeDexFrame extends JFrame {
                         lblImagen.setText("Sprite no disponible");
                     }
                 } catch (Exception ex) {
-                    lblNombre.setText("Pokémon no encontrado");
                     lblImagen.setIcon(null);
-                    lblImagen.setText("Verifica el nombre o ID");
+                    // Recuperar la causa real del error
+                    Throwable causa = ex.getCause();
+                    if (causa != null) {
+                        System.err.println("Error real: " + causa.getMessage());
+                        causa.printStackTrace();
+                    } else {
+                        System.err.println("Error: " + ex.getMessage());
+                        ex.printStackTrace();
+                    }
+                    String mensaje = ex.getMessage();
+                    if (mensaje != null && mensaje.contains("No se encontró")) {
+                        lblNombre.setText("Pokémon no encontrado");
+                        lblImagen.setText("Verifica el nombre o ID");
+                    } else {
+                        lblNombre.setText("Error de conexión");
+                        lblImagen.setText("Revisa Internet o la PokéAPI");
+                    }
                 }
             }
         };
@@ -147,7 +178,10 @@ public class PokeDexFrame extends JFrame {
     }
 
     public static void main(String[] args) {
-        // Iniciar la interfaz en el Event Dispatch Thread (EDT)
+        // Usa IPv4 y detecta automáticamente el proxy configurado en Windows
+        System.setProperty("java.net.preferIPv4Stack", "true");
+        System.setProperty("java.net.useSystemProxies", "true");
+
         SwingUtilities.invokeLater(() -> {
             new PokeDexFrame().setVisible(true);
         });
